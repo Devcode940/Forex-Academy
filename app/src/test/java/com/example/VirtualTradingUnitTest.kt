@@ -115,4 +115,107 @@ class VirtualTradingUnitTest {
         vm.clearDrawings()
         assertTrue(vm.uiState.value.currentDrawings.isEmpty())
     }
+
+    @Test
+    fun testModifyPositionSlTpValidatesDirection() {
+        val vm = VirtualTradingViewModel()
+        vm.placeOrder(
+            direction = TradeDirection.BUY,
+            orderType = OrderType.MARKET,
+            stakeUsd = 50.0,
+            leverage = 50,
+            targetPrice = null,
+            stopLoss = null,
+            takeProfit = null
+        )
+        val pos = vm.uiState.value.openPositions.first()
+        val entry = pos.entryPrice
+
+        // Invalid: SL above entry for BUY
+        vm.modifyPositionSlTp(pos.id, newSl = entry + 0.01, newTp = null)
+        assertNull(vm.uiState.value.openPositions.first().stopLoss)
+
+        // Invalid: TP below entry for BUY
+        vm.modifyPositionSlTp(pos.id, newSl = null, newTp = entry - 0.01)
+        assertNull(vm.uiState.value.openPositions.first().takeProfit)
+
+        // Invalid: NaN
+        vm.modifyPositionSlTp(pos.id, newSl = Double.NaN, newTp = null)
+        assertNull(vm.uiState.value.openPositions.first().stopLoss)
+
+        // Valid SL/TP for BUY
+        val validSl = entry - (pos.pair.pipSize * 20)
+        val validTp = entry + (pos.pair.pipSize * 40)
+        vm.modifyPositionSlTp(pos.id, newSl = validSl, newTp = validTp)
+        val updated = vm.uiState.value.openPositions.first()
+        assertEquals(validSl, updated.stopLoss!!, 0.0000001)
+        assertEquals(validTp, updated.takeProfit!!, 0.0000001)
+    }
+
+    @Test
+    fun testPlaceOrderRejectsInvalidTargetsAndRiskLevels() {
+        val vm = VirtualTradingViewModel()
+        val quote = vm.uiState.value.currentQuote!!
+        val ask = quote.ask
+
+        // Invalid SL side for BUY market order
+        vm.placeOrder(
+            direction = TradeDirection.BUY,
+            orderType = OrderType.MARKET,
+            stakeUsd = 25.0,
+            leverage = 20,
+            targetPrice = null,
+            stopLoss = ask + 0.01,
+            takeProfit = null
+        )
+        assertTrue(vm.uiState.value.openPositions.isEmpty())
+
+        // Invalid TP side for SELL market order
+        val bid = quote.bid
+        vm.placeOrder(
+            direction = TradeDirection.SELL,
+            orderType = OrderType.MARKET,
+            stakeUsd = 25.0,
+            leverage = 20,
+            targetPrice = null,
+            stopLoss = null,
+            takeProfit = bid + 0.01
+        )
+        assertTrue(vm.uiState.value.openPositions.isEmpty())
+
+        // Pending order requires a target price
+        vm.placeOrder(
+            direction = TradeDirection.BUY,
+            orderType = OrderType.LIMIT,
+            stakeUsd = 25.0,
+            leverage = 20,
+            targetPrice = null,
+            stopLoss = null,
+            takeProfit = null
+        )
+        assertTrue(vm.uiState.value.pendingOrders.isEmpty())
+    }
+
+    @Test
+    fun testResetAccountClearsTradingState() {
+        val vm = VirtualTradingViewModel()
+        vm.placeOrder(
+            direction = TradeDirection.BUY,
+            orderType = OrderType.MARKET,
+            stakeUsd = 50.0,
+            leverage = 50,
+            targetPrice = null,
+            stopLoss = null,
+            takeProfit = null
+        )
+        assertTrue(vm.uiState.value.openPositions.isNotEmpty())
+
+        vm.resetAccount(startingBalance = 5000.0)
+        val state = vm.uiState.value
+        assertTrue(state.openPositions.isEmpty())
+        assertTrue(state.pendingOrders.isEmpty())
+        assertTrue(state.tradeHistory.isEmpty())
+        assertEquals(5000.0, state.account.balance, 0.01)
+        assertEquals(0.0, state.account.usedStake, 0.01)
+    }
 }
