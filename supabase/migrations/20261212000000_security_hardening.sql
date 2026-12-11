@@ -7,6 +7,9 @@
 --   4. Paid lesson content exposed to everyone ("Anyone can view lessons")
 --   5. Progress/subscriptions writable without WITH CHECK constraints
 --   6. Unconstrained status text columns, missing indexes / FK cleanup
+--   7. Fix: define has_active_subscription() before policies that reference it
+--   8. Fix: make preview views SECURITY DEFINER (safe-column projection only)
+--   9. Fix: bootstrap profiles on auth.users insert (missing INSERT path)
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -26,7 +29,30 @@ as $$
     );
 $$;
 
-revoke execute on function public.is_admin() from anon;
+revoke execute on function public.is_admin() from anon, public;
+grant execute on function public.is_admin() to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- Active-subscription predicate (SECURITY DEFINER to avoid RLS recursion).
+-- MUST be defined before any policy that references it.
+-- ----------------------------------------------------------------------------
+create or replace function public.has_active_subscription(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+    select exists (
+        select 1 from public.subscriptions s
+        where s.user_id = p_user
+          and s.status in ('active', 'trialing')
+          and s.current_period_end > now()
+    );
+$$;
+
+revoke execute on function public.has_active_subscription(uuid) from anon, public;
+grant execute on function public.has_active_subscription(uuid) to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- 1. Auto-update updated_at columns
@@ -86,6 +112,42 @@ create trigger trg_profiles_protect_role
     for each row execute function public.protect_profile_role();
 
 -- ----------------------------------------------------------------------------
+-- 2b. Bootstrap a profile row when a new auth user is created.
+--     Without this (and with RLS enabled, no INSERT policy in migration 1),
+--     signups cannot create a profile row.
+-- ----------------------------------------------------------------------------
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    insert into public.profiles (id, email, full_name, role)
+    values (
+        new.id,
+        coalesce(new.email, ''),
+        coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', ''),
+        'student'::public.user_role
+    )
+    on conflict (id) do update
+        set email = excluded.email,
+            full_name = case
+                when public.profiles.full_name is null or public.profiles.full_name = ''
+                    then excluded.full_name
+                else public.profiles.full_name
+            end,
+            updated_at = timezone('utc'::text, now());
+    return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+    after insert on auth.users
+    for each row execute function public.handle_new_user();
+
+-- ----------------------------------------------------------------------------
 -- 3. Constrain free-text status columns + add missing FK actions & uniqueness
 -- ----------------------------------------------------------------------------
 alter table public.subscriptions
@@ -138,22 +200,32 @@ alter table public.ai_processing_jobs enable row level security;
 -- ----------------------------------------------------------------------------
 
 -- Drop the overly-permissive legacy policies being tightened here.
+drop policy if exists "Users can view own profile" on public.profiles;
 drop policy if exists "Users can update own profile" on public.profiles;
 drop policy if exists "Anyone can view modules" on public.modules;
 drop policy if exists "Anyone can view lessons" on public.lessons;
 drop policy if exists "Users manage own progress" on public.lesson_progress;
 drop policy if exists "Users view own subscriptions" on public.subscriptions;
 
--- Profiles: own-row updates now require WITH CHECK so a user cannot insert
+-- Profiles: users can read their own row; admins can read all.
+create policy "Users can view own profile"
+    on public.profiles for select
+    using (auth.uid() = id or public.is_admin());
+
+-- Profiles: allow the authenticated user to insert their own row as a
+-- fallback (the auth.users trigger is the primary bootstrap path).
+create policy "Users can insert own profile"
+    on public.profiles for insert
+    with check (auth.uid() = id and role = 'student'::public.user_role);
+
+-- Profiles: own-row updates require WITH CHECK so a user cannot insert
 -- another identity; role column itself guarded by trigger above.
 create policy "Users can update own profile"
     on public.profiles for update
     using (auth.uid() = id)
     with check (auth.uid() = id);
 
--- Modules/Lessons: still readable (course listing previews), but lesson
--- PAYLOAD fields (video/content/pdf) are stripped for non-entitled users
--- via the views below; raw-table select is restricted accordingly.
+-- Modules: readable for published courses (metadata), admin-managed writes.
 create policy "Anyone can view modules of published courses"
     on public.modules for select
     using (exists (
@@ -166,12 +238,14 @@ create policy "Admins manage modules"
     using (public.is_admin())
     with check (public.is_admin());
 
+-- Lessons: full rows (including video/content/pdf) are restricted to
+-- entitled users and admins. Public metadata preview is exposed ONLY via
+-- the lesson_previews view below (SECURITY DEFINER, safe columns only).
 create policy "Admins manage lessons"
     on public.lessons for all
     using (public.is_admin())
     with check (public.is_admin());
 
--- Entitled users (active subscription) may read full lesson rows.
 create policy "Subscribers can view lessons"
     on public.lessons for select
     using (
@@ -180,8 +254,10 @@ create policy "Subscribers can view lessons"
     );
 
 -- Public preview of lesson metadata only (no video_url/content_text/pdf).
+-- SECURITY DEFINER (security_invoker=false) so anon/authenticated can read
+-- the preview without granting direct SELECT on full lesson rows.
 create or replace view public.lesson_previews
-with (security_invoker = true)
+with (security_invoker = false)
 as
 select l.id, l.module_id, l.title, l.duration_minutes, l.order_index,
        l.learning_objectives, l.key_terminology
@@ -192,36 +268,23 @@ where c.is_published = true;
 
 grant select on public.lesson_previews to anon, authenticated;
 
--- Active-subscription predicate (SECURITY DEFINER to avoid RLS recursion).
-create or replace function public.has_active_subscription(p_user uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-    select exists (
-        select 1 from public.subscriptions s
-        where s.user_id = p_user
-          and s.status in ('active', 'trialing')
-          and s.current_period_end > now()
-    );
-$$;
-
-revoke execute on function public.has_active_subscription(uuid) from anon;
-
--- Quizzes: students see question/options/explanation but NEVER the answer
--- index (exposed via dedicated view); admins get full access.
+-- Quizzes: raw table contains correct_answer_index, so no student/anon
+-- SELECT policy is granted. Admins get full access. Public/student reads go
+-- through quiz_questions_public view (SECURITY DEFINER, safe columns only).
 create policy "Admins manage quizzes"
     on public.quizzes for all
     using (public.is_admin())
     with check (public.is_admin());
 
 create or replace view public.quiz_questions_public
-with (security_invoker = true)
+with (security_invoker = false)
 as
 select q.id, q.lesson_id, q.question, q.options, q.explanation
-from public.quizzes q;
+from public.quizzes q
+join public.lessons l on l.id = q.lesson_id
+join public.modules m on m.id = l.module_id
+join public.courses c on c.id = m.course_id
+where c.is_published = true;
 
 grant select on public.quiz_questions_public to anon, authenticated;
 
