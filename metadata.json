@@ -1,0 +1,6 @@
+{
+  "name": "Forex Academy",
+  "description": "Production-Ready AI-Powered Forex Learning Platform",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,261 @@
+package com.example
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.Course
+import com.example.data.Lesson
+import com.example.ui.screens.*
+import com.example.ui.theme.ForexAcademyTheme
+import com.example.ui.theme.PrimaryGold
+import com.example.ui.theme.SurfaceNavy
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextWhite
+import com.example.viewmodel.ForexViewModel
+import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+
+private const val TAG = "AppCheckInit"
+private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
+private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
+private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+fun configureAppCheck(context: Context, intent: Intent?) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+
+        if (BuildConfig.DEBUG) {
+            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            if (!debugToken.isNullOrEmpty()) {
+                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val prefs = context.getSharedPreferences(
+                    "$DEBUG_STORE_PREFIX$persistenceKey",
+                    Context.MODE_PRIVATE
+                )
+                prefs.edit()
+                    .putString(DEBUG_SECRET_KEY, debugToken)
+                    .commit()
+                Log.d(TAG, "App Check debug secret configured successfully.")
+            }
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                DebugAppCheckProviderFactory.getInstance()
+            )
+            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+        } else {
+            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+            if (resId != 0) {
+                val siteKey = context.getString(resId)
+                if (siteKey.isNotBlank()) {
+                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                    )
+                }
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    }
+}
+
+sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
+    object Home : Screen("home", "Home", Icons.Default.Home)
+    object Courses : Screen("courses", "Courses", Icons.Default.MenuBook)
+    object Tutor : Screen("tutor", "AI Tutor", Icons.Default.SmartToy)
+    object Practice : Screen("practice", "Practice", Icons.Default.Quiz)
+    object PaperTrading : Screen("paper_trading", "Trade", Icons.Default.CandlestickChart)
+    object Subscription : Screen("subscription", "Subscribe", Icons.Default.WorkspacePremium)
+    object Profile : Screen("profile", "Profile", Icons.Default.Person)
+    object AdminCms : Screen("admin_cms", "Admin CMS", Icons.Default.AdminPanelSettings)
+    object CourseDetail : Screen("course_detail", "Course Detail", Icons.Default.Info)
+    object LessonViewer : Screen("lesson_viewer", "Lesson Viewer", Icons.Default.PlayLesson)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+
+        setContent {
+            ForexAcademyTheme {
+                val navController = rememberNavController()
+                val viewModel: ForexViewModel = viewModel()
+
+                val courses by viewModel.courses.collectAsState()
+                val modules by viewModel.modules.collectAsState()
+                val quizQuestions by viewModel.quizQuestions.collectAsState()
+                val mediaAssets by viewModel.mediaAssets.collectAsState()
+                val subscriptions by viewModel.subscriptions.collectAsState()
+                val activeSubscription by viewModel.activeSubscription.collectAsState()
+                val chatMessages by viewModel.chatMessages.collectAsState()
+                val aiState by viewModel.aiUiState.collectAsState()
+
+                var selectedCourse by remember { mutableStateOf<Course?>(null) }
+                var selectedLesson by remember { mutableStateOf<Lesson?>(null) }
+
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
+
+                val bottomNavItems = listOf(
+                    Screen.Home,
+                    Screen.Courses,
+                    Screen.PaperTrading,
+                    Screen.Practice,
+                    Screen.Profile
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    Scaffold(
+                        bottomBar = {
+                            if (currentRoute in bottomNavItems.map { it.route }) {
+                                NavigationBar(
+                                    containerColor = SurfaceNavy,
+                                    contentColor = PrimaryGold
+                                ) {
+                                    bottomNavItems.forEach { screen ->
+                                        NavigationBarItem(
+                                            icon = { Icon(screen.icon, contentDescription = screen.title) },
+                                            label = { Text(screen.title, fontSize = 11.sp) },
+                                            selected = currentRoute == screen.route,
+                                            onClick = {
+                                                navController.navigate(screen.route) {
+                                                    popUpTo(navController.graph.findStartDestination().id) {
+                                                        saveState = true
+                                                    }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = PrimaryGold,
+                                                selectedTextColor = PrimaryGold,
+                                                unselectedIconColor = TextMuted,
+                                                unselectedTextColor = TextMuted,
+                                                indicatorColor = PrimaryGold.copy(alpha = 0.2f)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        NavHost(
+                            navController = navController,
+                            startDestination = Screen.Home.route,
+                            modifier = Modifier.padding(innerPadding)
+                        ) {
+                            composable(Screen.Home.route) {
+                                HomeScreen(
+                                    courses = courses,
+                                    onCourseClick = { course ->
+                                        selectedCourse = course
+                                        navController.navigate(Screen.CourseDetail.route)
+                                    },
+                                    onNavigateToTutor = { navController.navigate(Screen.Tutor.route) },
+                                    onNavigateToPractice = { navController.navigate(Screen.Practice.route) },
+                                    onNavigateToTrading = { navController.navigate(Screen.PaperTrading.route) }
+                                )
+                            }
+                            composable(Screen.Courses.route) {
+                                CourseCatalogScreen(
+                                    courses = courses,
+                                    onCourseClick = { course ->
+                                        selectedCourse = course
+                                        navController.navigate(Screen.CourseDetail.route)
+                                    }
+                                )
+                            }
+                            composable(Screen.Tutor.route) {
+                                AiTutorScreen(
+                                    messages = chatMessages,
+                                    aiState = aiState,
+                                    onSendMessage = { prompt -> viewModel.sendChatMessage(prompt) }
+                                )
+                            }
+                            composable(Screen.Practice.route) {
+                                PracticeCentreScreen(questions = quizQuestions)
+                            }
+                            composable(Screen.PaperTrading.route) {
+                                PaperTradingScreen()
+                            }
+                            composable(Screen.Subscription.route) {
+                                SubscriptionScreen(
+                                    plans = subscriptions,
+                                    activePlan = activeSubscription,
+                                    onSubscribe = { plan -> viewModel.subscribe(plan) }
+                                )
+                            }
+                            composable(Screen.Profile.route) {
+                                ProfileScreen(
+                                    onNavigateToAdmin = { navController.navigate(Screen.AdminCms.route) },
+                                    onNavigateToSubscription = { navController.navigate(Screen.Subscription.route) },
+                                    onNavigateToTutor = { navController.navigate(Screen.Tutor.route) }
+                                )
+                            }
+                            composable(Screen.AdminCms.route) {
+                                AdminCmsScreen(
+                                    mediaAssets = mediaAssets,
+                                    onUploadFile = { name, type, size ->
+                                        viewModel.processUploadedMedia(name, type, size)
+                                    },
+                                    onApproveAsset = { id ->
+                                        viewModel.approveMediaAsset(id)
+                                    }
+                                )
+                            }
+                            composable(Screen.CourseDetail.route) {
+                                selectedCourse?.let { course ->
+                                    CourseDetailScreen(
+                                        course = course,
+                                        modules = modules.filter { it.courseId == course.id },
+                                        onBack = { navController.popBackStack() },
+                                        onLessonClick = { lesson ->
+                                            selectedLesson = lesson
+                                            navController.navigate(Screen.LessonViewer.route)
+                                        }
+                                    )
+                                }
+                            }
+                            composable(Screen.LessonViewer.route) {
+                                selectedLesson?.let { lesson ->
+                                    LessonViewerScreen(
+                                        lesson = lesson,
+                                        onBack = { navController.popBackStack() },
+                                        onComplete = { id -> viewModel.markLessonCompleted(id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
