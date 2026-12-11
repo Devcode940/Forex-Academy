@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { validateAiStudioConfig, MAX_SYSTEM_PROMPT_LENGTH } from '@/lib/validation'
 
 export default function AiStudioPage() {
   const [systemPrompt, setSystemPrompt] = useState('You are an expert AI Forex curriculum analyst. Extract structured lessons, learning objectives, and quiz questions from uploaded educational assets.')
@@ -9,9 +10,28 @@ export default function AiStudioPage() {
   const [summaryLength, setSummaryLength] = useState('Detailed')
   const [quizCount, setQuizCount] = useState('5')
   const [savedMessage, setSavedMessage] = useState(false)
+  const [validationErrors, setValidationErrors] = useState<string[]>([])
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault()
+    // SECURITY: validate + sanitize before persisting; never trust raw form
+    // input (quota-burn / injection vectors when wired to the backend).
+    const result = validateAiStudioConfig({
+      systemPrompt,
+      temperature,
+      maxTokens,
+      quizCount,
+    })
+    if (!result.ok) {
+      setValidationErrors(result.errors)
+      setSavedMessage(false)
+      return
+    }
+    setValidationErrors([])
+    // TODO: POST result.value to an authenticated admin API route once the
+    // Supabase backend config table exists. Persisting only in component
+    // state previously gave a false sense that guardrails were active.
+    console.info('Validated AI studio config', JSON.stringify(result.value))
     setSavedMessage(true)
     setTimeout(() => setSavedMessage(false), 3000)
   }
@@ -33,6 +53,7 @@ export default function AiStudioPage() {
               value={systemPrompt}
               onChange={(e) => setSystemPrompt(e.target.value)}
               rows={3}
+              maxLength={MAX_SYSTEM_PROMPT_LENGTH}
               className="w-full bg-cardNavy border border-cardNavy rounded-lg p-3 text-white text-sm focus:border-primaryGold focus:outline-none"
             />
           </div>
@@ -52,9 +73,12 @@ export default function AiStudioPage() {
             <div>
               <label className="block text-xs font-semibold uppercase text-primaryGold mb-1">Max Output Tokens</label>
               <input
-                type="text"
+                type="number"
                 value={maxTokens}
                 onChange={(e) => setMaxTokens(e.target.value)}
+                min={1}
+                max={32768}
+                step={1}
                 className="w-full bg-cardNavy border border-cardNavy rounded-lg p-2.5 text-white text-sm focus:border-primaryGold focus:outline-none"
               />
             </div>
@@ -76,6 +100,9 @@ export default function AiStudioPage() {
                 type="number"
                 value={quizCount}
                 onChange={(e) => setQuizCount(e.target.value)}
+                min={1}
+                max={50}
+                step={1}
                 className="w-full bg-cardNavy border border-cardNavy rounded-lg p-2.5 text-white text-sm focus:border-primaryGold focus:outline-none"
               />
             </div>
@@ -89,6 +116,16 @@ export default function AiStudioPage() {
             </button>
             {savedMessage && <span className="text-emerald-400 text-sm font-semibold">Configuration saved successfully!</span>}
           </div>
+          {validationErrors.length > 0 && (
+            <div role="alert" className="bg-red-500/10 border border-red-500/40 rounded-lg p-3">
+              <p className="text-red-400 text-sm font-semibold mb-1">Please fix the following:</p>
+              <ul className="text-red-300 text-xs list-disc list-inside space-y-0.5">
+                {validationErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </form>
       </div>
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,6 +43,15 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+@VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
+internal fun shouldAcceptDebugToken(isDebugBuild: Boolean, token: String?): Boolean =
+    // SECURITY: MainActivity is exported (launcher). Never accept an
+    // attacker-supplied App Check debug token in release builds; in debug
+    // builds only accept well-formed tokens from adb-driven test intents.
+    isDebugBuild && !token.isNullOrEmpty() && DEBUG_TOKEN_REGEX.matches(token)
+
+private val DEBUG_TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{8,64}$")
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
@@ -49,7 +59,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf {
+                shouldAcceptDebugToken(BuildConfig.DEBUG, it)
+            }
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
