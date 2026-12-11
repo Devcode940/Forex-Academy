@@ -2,12 +2,14 @@
 
 import { useState } from 'react'
 import { Upload, X, FileText, CheckCircle, Loader2 } from 'lucide-react'
+import { isAllowedUploadFileName } from '@/lib/validation'
 
 export default function MediaLibraryPage() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<{ [key: string]: number }>({})
   const [uploadFiles, setUploadFiles] = useState<string[]>([])
+  const [validationErrors, setValidationErrors] = useState<string[]>([])
 
   const handleSimulateUpload = () => {
     const newFiles = ['Market_Structure_Masterclass_Part2.mp4', 'Supply_Demand_Zones_Handbook.pdf']
@@ -105,7 +107,27 @@ export default function MediaLibraryPage() {
             <div
               onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
               onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => { e.preventDefault(); setIsDragging(false); }}
+              onDrop={(e) => {
+                e.preventDefault()
+                setIsDragging(false)
+                // SECURITY: validate dropped file names against the allowlist
+                // before they are ever sent to storage APIs. Server-side
+                // re-validation is still required when wired up.
+                const dropped = Array.from(e.dataTransfer.files ?? []).map((f) => f.name)
+                if (dropped.length > 0) {
+                  const rejected = dropped.filter((name) => !isAllowedUploadFileName(name))
+                  if (rejected.length > 0) {
+                    setValidationErrors(rejected.map((n) => `Rejected file "${n}": extension not allowed or name invalid.`))
+                  }
+                  const accepted = dropped.filter((name) => isAllowedUploadFileName(name))
+                  if (accepted.length > 0) {
+                    setUploadFiles(accepted)
+                    const progressMap: { [key: string]: number } = {}
+                    accepted.forEach((f) => (progressMap[f] = 0))
+                    setUploadProgress(progressMap)
+                  }
+                }
+              }}
               className={`border-2 border-dashed rounded-xl p-8 text-center transition ${
                 isDragging ? 'border-primaryGold bg-primaryGold/10' : 'border-cardNavy bg-cardNavy/50'
               }`}
