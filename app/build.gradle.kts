@@ -8,6 +8,37 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+/**
+ * Resolve a configuration value from the environment, then .env, then
+ * .env.example, returning it as an escaped Kotlin string literal.
+ *
+ * Parameters are publishable client values (the Supabase anon key and the
+ * reCAPTCHA site key are both designed to ship in the binary); secrets such as
+ * the service-role key must never be added here.
+ */
+fun quotedSecret(key: String): String {
+  fun readFromFile(name: String): String? {
+    val f = rootProject.file(name)
+    if (!f.exists()) return null
+    return f.readLines()
+      .map { it.trim() }
+      .firstOrNull { it.startsWith("$key=") && !it.startsWith("#") }
+      ?.substringAfter("=")
+      ?.trim()
+  }
+
+  val raw = System.getenv(key)?.takeIf { it.isNotBlank() }
+    ?: readFromFile(".env")
+    ?: readFromFile(".env.example")
+    ?: ""
+
+  val escaped = raw
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("\n", "\\n")
+  return "\"$escaped\""
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -20,6 +51,18 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // BuildConfig keys read by the app. Declaring them explicitly guarantees the
+    // symbols exist, so a missing .env cannot turn a compile-time reference into
+    // a silent no-op (SupabaseConfig previously fell back to local-first mode
+    // with no diagnostic at all).
+    //
+    // Resolution order: environment variable -> .env -> .env.example -> "". The
+    // values are read at configuration time; secrets-gradle-plugin also exposes
+    // the same keys, and these declarations win because they are set directly.
+    buildConfigField("String", "SUPABASE_URL", quotedSecret("SUPABASE_URL"))
+    buildConfigField("String", "SUPABASE_ANON_KEY", quotedSecret("SUPABASE_ANON_KEY"))
+    buildConfigField("String", "RECAPTCHA_SITE_KEY", quotedSecret("RECAPTCHA_SITE_KEY"))
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

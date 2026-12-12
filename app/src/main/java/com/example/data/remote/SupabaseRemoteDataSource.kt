@@ -45,6 +45,15 @@ class SupabaseRemoteDataSource(
 
     fun isConfigured(): Boolean = config.isConfigured
 
+    init {
+        // Make "remote sync disabled" observable instead of silent. A missing
+        // BuildConfig value used to degrade this class to local-first mode with
+        // no diagnostic anywhere in logcat.
+        config.disabledReason?.let { reason ->
+            Log.w(TAG, "Remote backend disabled: $reason")
+        }
+    }
+
     suspend fun signIn(email: String, password: String): Result<SupabaseAuthResponse> = withContext(Dispatchers.IO) {
         runCatching {
             requireConfigured()
