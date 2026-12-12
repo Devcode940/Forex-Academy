@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { href: '/courses', label: 'Courses & Curriculum' },
   { href: '/media', label: 'Media Library & Uploads' },
   { href: '/ai-studio', label: 'AI Content Studio' },
+  { href: '/users', label: 'Users & Roles' },
 ]
 
 export default function AdminShell({
