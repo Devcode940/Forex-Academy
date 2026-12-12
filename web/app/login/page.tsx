@@ -213,9 +213,36 @@ function LoginForm() {
   )
 }
 
+// The fallback is server-rendered (and is what crawlers / no-JS clients see),
+// so it carries the real page heading and form affordance instead of a bare
+// spinner. LoginForm replaces it as soon as hydration completes.
+function LoginFallback() {
+  return (
+    <div className="min-h-screen bg-darkNavy flex items-center justify-center p-6">
+      <div className="w-full max-w-md bg-surfaceNavy border border-cardNavy rounded-2xl p-8 space-y-4">
+        <div>
+          <p className="text-primaryGold text-xs font-semibold uppercase tracking-wider">Forex Academy</p>
+          <h1 className="text-2xl font-bold text-white mt-2">Admin sign-in</h1>
+          <p className="text-slate-400 text-sm mt-2">Loading the sign-in form…</p>
+        </div>
+        <noscript>
+          <div className="bg-amber-500/10 border border-amber-500/40 rounded-lg p-3 text-amber-200 text-sm">
+            JavaScript is required to sign in. Enable it and reload this page.
+          </div>
+        </noscript>
+        <div className="space-y-3" aria-hidden="true">
+          <div className="h-11 rounded-lg bg-cardNavy" />
+          <div className="h-11 rounded-lg bg-cardNavy" />
+          <div className="h-11 rounded-lg bg-primaryGold/40" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function AdminLoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-darkNavy flex items-center justify-center p-6 text-slate-400">Loading…</div>}>
+    <Suspense fallback={<LoginFallback />}>
       <LoginForm />
     </Suspense>
   )
