@@ -192,11 +192,13 @@ Environment variables set on the project (Production, Preview, Development):
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY` — stored as a **sensitive** Vercel var (write-only in the
+  dashboard, never in the repo, never exposed to the browser bundle). Used only by
+  `POST /api/admin/users` to send Supabase Auth invites, after the caller is re-checked as
+  `super_admin` server-side.
 
 **Not set (deliberately reported, not faked):**
 
-- `SUPABASE_SERVICE_ROLE_KEY` — required only for inviting users from the dashboard. The
-  Users & Roles page detects its absence and says so.
 - `GEMINI_API_KEY` / `OPENAI_API_KEY` — `/api/ai/generate` returns `503` without one.
 
 Supabase Auth is configured for this deployment: `site_url` is the production alias and the
