@@ -185,7 +185,7 @@ Project: **forex-academy** — `prj_7yUFyhQWNUqHEdv0qsD8CLd9bKJo`, team `dev940'
 
 | URL | Purpose |
 | --- | --- |
-| https://forex-academy-dev940s-projects.vercel.app | Production alias |
+| https://forex-academy-dev940s-projects.vercel.app | Production alias (current: `730ba0c`) |
 | https://forex-academy-git-arena-90af105c-forex-academy-dev940s-projects.vercel.app | Branch alias |
 
 Environment variables set on the project (Production, Preview, Development):
@@ -207,6 +207,14 @@ because no SMTP provider is connected, so confirmation emails cannot be delivere
 
 Vercel refused the first build with `VULNERABLE_NEXTJS_VERSION` (Next 15.1.0 is on its
 blocklist). The app now runs Next **15.5.29**.
+
+### Signing out
+
+`POST /auth/signout` clears the session through the server-side Supabase client (the same
+cookie adapter that wrote the cookies) and returns a `303` to `/login`. It is `POST`-only so a
+third-party page cannot log an admin out with `<img src="/auth/signout">`. Both the CMS sidebar
+and the "Administrator access required" screen use a real form submit, so sign-out works with
+JavaScript disabled.
 
 ### First sign-in
 
@@ -245,6 +253,10 @@ and can be promoted on `/users`.
   produced by the device model, not a server worker re-validating content.
 - `/api/ai/generate` requires `GEMINI_API_KEY` or `OPENAI_API_KEY`; without one it returns
   `503` rather than fabricating an answer.
+- No SMTP provider is connected, so Supabase Auth cannot deliver confirmation or invite
+  emails. Email auto-confirm is enabled to keep signup usable; invites created through
+  `/users` exist in `auth.users` and the invitee must be told out-of-band to sign up with
+  that address and the password reset flow.
 
 ## CI
 
