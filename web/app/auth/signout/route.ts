@@ -1,12 +1,9 @@
-import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { relativeRedirect } from '@/lib/redirect'
 
 export const dynamic = 'force-dynamic'
 
-async function signOutAndRedirect(request: Request) {
-  const { origin } = new URL(request.url)
-  const url = new URL('/login', origin)
-
+async function signOutAndRedirect() {
   try {
     const supabase = await createClient()
     // Clears the auth cookies via the server client's cookie adapter.
@@ -18,14 +15,14 @@ async function signOutAndRedirect(request: Request) {
   }
 
   // 303 (not 307): the browser must follow up with GET /login, not re-POST to it.
-  const response = NextResponse.redirect(url, 303)
-  response.headers.set('Cache-Control', 'no-store')
-  return response
+  // Relative Location: the request origin is the internal bind address behind
+  // a proxy (see lib/redirect.ts).
+  return relativeRedirect('/login', 303)
 }
 
 // POST only. A GET sign-out endpoint would let any third-party page log the
 // admin out by embedding an <img src="/auth/signout"> (logout CSRF). The CMS
 // uses a real form submit, which works without JavaScript.
-export async function POST(request: Request) {
-  return signOutAndRedirect(request)
+export async function POST() {
+  return signOutAndRedirect()
 }
