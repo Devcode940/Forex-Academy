@@ -2,10 +2,50 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabaseEnv } from './env'
 
-const PUBLIC_PATHS = ['/login', '/auth/callback', '/auth/auth-code-error', '/auth/signout']
+const PUBLIC_PATHS = ['/login', '/auth/callback', '/auth/auth-code-error', '/auth/signout', '/auth/unreachable']
+
+/**
+ * The page rendered when the app has a session cookie but cannot verify it
+ * because Supabase Auth is unreachable (network egress blocked, DNS failure,
+ * outage). Rendering this instead of redirecting to /login is what stops the
+ * "sign in, get bounced back to sign in" loop: a redirect would discard the
+ * session cookie and silently look like a wrong password.
+ */
+const UNREACHABLE_PATH = '/auth/unreachable'
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+}
+
+function looksLikeNetworkFailure(error: unknown): boolean {
+  if (!error) return false
+  const message = String(
+    (error as { message?: string }).message ?? error
+  ).toLowerCase()
+
+  // supabase-js surfaces fetch failures in a few shapes depending on runtime:
+  //   "TypeError: fetch failed", "fetch failed", "NetworkError when attempting
+  //   to fetch resource.", "connect ECONNREFUSED", ETIMEDOUT, socket hang up,
+  //   ENOTFOUND / EAI_AGAIN from DNS.
+  return (
+    message.includes('fetch failed') ||
+    message.includes('networkerror') ||
+    message.includes('network error') ||
+    message.includes('failed to fetch') ||
+    message.includes('econnrefused') ||
+    message.includes('econnreset') ||
+    message.includes('etimedout') ||
+    message.includes('enotfound') ||
+    message.includes('eai_again') ||
+    message.includes('socket hang up') ||
+    message.includes('und_err') ||
+    message.includes('timeout')
+  )
+}
+
+/** True when request carries a Supabase auth cookie at all. */
+function hasAuthCookie(request: NextRequest) {
+  return request.cookies.getAll().some((c) => c.name.startsWith('sb-') && c.name.includes('auth-token'))
 }
 
 export async function updateSession(request: NextRequest) {
@@ -48,18 +88,49 @@ export async function updateSession(request: NextRequest) {
 
   // Refresh session (important for Server Components). Do not use getSession()
   // for authorization decisions; getUser() validates with Supabase Auth.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const { data, error } = await supabase.auth.getUser()
+  const user = data?.user ?? null
+  const authUnreachable = !user && looksLikeNetworkFailure(error)
 
   const pathname = request.nextUrl.pathname
   const isPublic = isPublicPath(pathname) || pathname.startsWith('/_next') || pathname === '/favicon.ico'
   const isApiRoute = pathname.startsWith('/api/')
 
+  // Auth server could not be reached. This is an infrastructure failure, not a
+  // sign-out: keep the session cookie and say so plainly instead of redirecting
+  // to /login (which would present as an endless sign-in loop).
+  if (authUnreachable) {
+    if (isApiRoute) {
+      return NextResponse.json(
+        {
+          error:
+            'Authentication service is unreachable from the server. The session was kept; retry once connectivity is restored.',
+          code: 'auth_unreachable',
+        },
+        { status: 503 }
+      )
+    }
+    if (pathname !== UNREACHABLE_PATH && !isPublicPath(pathname)) {
+      const url = request.nextUrl.clone()
+      url.pathname = UNREACHABLE_PATH
+      url.search = ''
+      url.searchParams.set('next', pathname)
+      if (hasAuthCookie(request)) url.searchParams.set('stale', '1')
+      return NextResponse.redirect(url)
+    }
+    return response
+  }
+
   if (!user && !isPublic && !isApiRoute) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     url.searchParams.set('next', pathname)
+    // The browser holds a session but verification failed for a reason that is
+    // not a network error we recognised. Flag it so /login explains the loop
+    // instead of silently re-prompting, which reads as a wrong password.
+    if (hasAuthCookie(request)) {
+      url.searchParams.set('error', 'session_unverified')
+    }
     return NextResponse.redirect(url)
   }
 
@@ -78,3 +149,5 @@ export async function updateSession(request: NextRequest) {
 
   return response
 }
+
+export { UNREACHABLE_PATH }

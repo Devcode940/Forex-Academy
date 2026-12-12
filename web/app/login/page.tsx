@@ -1,6 +1,6 @@
 'use client'
 
-import { FormEvent, Suspense, useMemo, useState } from 'react'
+import { FormEvent, Suspense, useEffect, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { createClient, hasSupabaseBrowserEnv } from '@/lib/supabase/client'
 
@@ -28,6 +28,34 @@ function LoginForm() {
       return 'Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.'
     }
     return null
+  }, [urlError])
+
+  // A session that exists in the browser but is silently dropped by the server
+  // looks exactly like a wrong password, so surface it explicitly.
+  const loopWarning = useMemo(() => {
+    if (urlError !== 'session_unverified') return null
+    return 'You signed in, but the server could not verify your session because it cannot reach Supabase Auth. Your session was kept — this is a connectivity problem, not a wrong password.'
+  }, [urlError])
+
+  const [sessionInBrowser, setSessionInBrowser] = useState(false)
+  useEffect(() => {
+    // If a session is already stored in this browser, the redirect loop is
+    // almost certainly a server-side reachability problem. Detect it so the
+    // page can say so instead of just re-prompting for a password.
+    if (urlError !== 'session_unverified' || typeof window === 'undefined') return
+    let active = true
+    ;(async () => {
+      try {
+        const { createClient } = await import('@/lib/supabase/client')
+        const { data } = await createClient().auth.getSession()
+        if (active) setSessionInBrowser(Boolean(data.session))
+      } catch {
+        /* ignore: the warning below already explains the situation */
+      }
+    })()
+    return () => {
+      active = false
+    }
   }, [urlError])
 
   async function onSubmit(e: FormEvent) {
@@ -159,6 +187,17 @@ function LoginForm() {
               placeholder="••••••••"
             />
           </div>
+
+          {loopWarning && !configError && !error && (
+            <div role="alert" className="bg-amber-500/10 border border-amber-500/40 rounded-lg p-3 text-amber-200 text-sm space-y-1">
+              <p>{loopWarning}</p>
+              {sessionInBrowser && (
+                <p className="text-amber-200/80 text-xs">
+                  A valid session is still stored in this browser, so signing in again will not help.
+                </p>
+              )}
+            </div>
+          )}
 
           {(configError || error) && (
             <div role="alert" className="bg-red-500/10 border border-red-500/40 rounded-lg p-3 text-red-300 text-sm">
