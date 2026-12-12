@@ -1,9 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
 import type { CurrentUser } from '@/lib/auth'
 
 const NAV_ITEMS = [
@@ -22,18 +21,17 @@ export default function AdminShell({
   user: CurrentUser
 }) {
   const pathname = usePathname()
-  const router = useRouter()
   const [signingOut, setSigningOut] = useState(false)
 
+  // Sign out through the server route so the auth cookies are cleared by the
+  // same client that set them; a client-only signOut can leave a stale cookie
+  // and bounce the user straight back into the CMS.
   async function signOut() {
     setSigningOut(true)
     try {
-      const supabase = createClient()
-      await supabase.auth.signOut()
+      await fetch('/auth/signout', { method: 'POST', credentials: 'same-origin' })
     } finally {
-      router.replace('/login')
-      router.refresh()
-      setSigningOut(false)
+      window.location.assign('/login')
     }
   }
 

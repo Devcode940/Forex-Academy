@@ -48,6 +48,14 @@ export default async function AdminLayout({
           <p className="text-xs text-slate-400">
             An existing super admin must assign the <code>admin</code> or <code>super_admin</code> role in the <code>profiles</code> table.
           </p>
+          <form action="/auth/signout" method="post">
+            <button
+              type="submit"
+              className="mt-2 text-sm font-semibold text-darkNavy bg-primaryGold hover:bg-primaryGold/90 px-4 py-2 rounded-lg"
+            >
+              Sign out and use a different account
+            </button>
+          </form>
         </div>
       </div>
     )
