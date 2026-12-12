@@ -178,6 +178,40 @@ by the `on_auth_user_created` trigger. Every later signup is a `student`. Role c
 recorded in `public.role_change_audit` (admin-readable) and can be performed only by a
 `super_admin` or a trusted server context.
 
+## Live deployment (Vercel)
+
+Project: **forex-academy** — `prj_7yUFyhQWNUqHEdv0qsD8CLd9bKJo`, team `dev940's projects`
+(`team_VIf8LhmnRfPgxe9TZW7oSork`), root directory `web/`, framework `nextjs`, region `iad1`.
+
+| URL | Purpose |
+| --- | --- |
+| https://forex-academy-dev940s-projects.vercel.app | Production alias |
+| https://forex-academy-git-arena-90af105c-forex-academy-dev940s-projects.vercel.app | Branch alias |
+
+Environment variables set on the project (Production, Preview, Development):
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+
+**Not set (deliberately reported, not faked):**
+
+- `SUPABASE_SERVICE_ROLE_KEY` — required only for inviting users from the dashboard. The
+  Users & Roles page detects its absence and says so.
+- `GEMINI_API_KEY` / `OPENAI_API_KEY` — `/api/ai/generate` returns `503` without one.
+
+Supabase Auth is configured for this deployment: `site_url` is the production alias and the
+redirect allow-list covers both aliases plus `localhost:3000`. Email auto-confirm is enabled
+because no SMTP provider is connected, so confirmation emails cannot be delivered.
+
+Vercel refused the first build with `VULNERABLE_NEXTJS_VERSION` (Next 15.1.0 is on its
+blocklist). The app now runs Next **15.5.29**.
+
+### First sign-in
+
+The database is empty of users, so the **first account to sign up becomes `super_admin`**.
+Sign up at `/login`, then the admin CMS is reachable at `/`. Subsequent signups are students
+and can be promoted on `/users`.
+
 ## Security / hardening notes
 
 - Admin surfaces are default-deny on both web and Android. The web CMS checks the role
