@@ -230,9 +230,10 @@ and can be promoted on `/users`.
 
 ## Known limitations
 
-- **Live sign-in was not exercised from the build sandbox**: it has outbound access only to
-  GitHub/npm/PyPI, so `*.supabase.co` is unreachable there. Auth/DB behaviour was verified
-  inside Postgres by switching roles; the browser flow needs one confirmation run.
+- **The deployed site was not HTTP-tested from the build sandbox**: it can reach only
+  GitHub/npm/PyPI, so neither `*.supabase.co` nor `*.vercel.app` resolves from here. The Vercel
+  build itself completed and was promoted to production (`READY`), and auth/DB behaviour was
+  verified inside Postgres by switching roles. The browser flow needs one confirmation run.
 - Android was not compiled: no JDK/Android SDK in this environment. The native upload path
   (Storage upload → `media_assets` insert → AI analysis → status update) is implemented but
   unbuilt.
