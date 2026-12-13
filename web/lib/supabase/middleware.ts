@@ -13,6 +13,59 @@ const PUBLIC_PATHS = ['/login', '/auth/callback', '/auth/auth-code-error', '/aut
  */
 const UNREACHABLE_PATH = '/auth/unreachable'
 
+/**
+ * Optional access gate for the sign-in page.
+ *
+ * When CMS_LOGIN_KEY is set, /login answers 404 unless the request carries
+ * `?key=<CMS_LOGIN_KEY>`. Visitors therefore see nothing at all rather than a
+ * sign-in form, while the owner keeps a fully working CMS.
+ *
+ * Fail-safe by design: if the variable is missing the gate is OFF and the CMS
+ * behaves exactly as before. A gate that locked everyone out on a
+ * misconfiguration would be worse than the thing it protects.
+ */
+const LOGIN_GATE_KEY = process.env.CMS_LOGIN_KEY?.trim() ?? ''
+
+/** Remembers that this browser already presented the key, so the form renders. */
+const GATE_COOKIE = 'fa_login_gate'
+const GATE_TTL_SECONDS = 60 * 60 * 12
+
+function loginGateEnabled() {
+  return LOGIN_GATE_KEY.length > 0
+}
+
+/** Constant-time-ish comparison so the key is not guessable by timing. */
+function keyMatches(candidate: string | null) {
+  if (!candidate) return false
+  if (candidate.length !== LOGIN_GATE_KEY.length) return false
+  let diff = 0
+  for (let i = 0; i < LOGIN_GATE_KEY.length; i++) {
+    diff |= candidate.charCodeAt(i) ^ LOGIN_GATE_KEY.charCodeAt(i)
+  }
+  return diff === 0
+}
+
+function notFoundResponse() {
+  // A deliberately dull 404: no hint that a login page exists here.
+  return new NextResponse('Not Found', {
+    status: 404,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  })
+}
+
+function isGateExempt(pathname: string) {
+  // Auth plumbing must keep working once someone is inside: the callback
+  // verifies links, signout clears the session, and the unreachable page
+  // explains a network failure. None of them reveal a sign-in form.
+  return (
+    pathname === '/auth/callback' ||
+    pathname.startsWith('/auth/callback/') ||
+    pathname === '/auth/signout' ||
+    pathname === '/auth/auth-code-error' ||
+    pathname === UNREACHABLE_PATH
+  )
+}
+
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
 }
@@ -95,6 +148,35 @@ export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname
   const isPublic = isPublicPath(pathname) || pathname.startsWith('/_next') || pathname === '/favicon.ico'
   const isApiRoute = pathname.startsWith('/api/')
+
+  // Sign-in gate. Enforced before any auth lookup so a stranger never reaches
+  // the form, and so probing it does not depend on Supabase.
+  if (loginGateEnabled() && !isGateExempt(pathname)) {
+    const presented = request.nextUrl.searchParams.get('key')
+
+    if (pathname === '/login') {
+      const alreadyUnlocked = request.cookies.get(GATE_COOKIE)?.value === '1'
+      if (!keyMatches(presented) && !alreadyUnlocked) return notFoundResponse()
+
+      // The key unlocks the form; it is not a session. Strip it from the
+      // address bar so it does not linger in history or get pasted around, and
+      // remember the unlock in a short-lived cookie so the very next request
+      // (without the key) still renders the form.
+      if (presented !== null) {
+        const clean = request.nextUrl.clone()
+        clean.searchParams.delete('key')
+        const redirected = NextResponse.redirect(clean)
+        redirected.cookies.set(GATE_COOKIE, '1', {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: request.nextUrl.protocol === 'https:',
+          path: '/',
+          maxAge: GATE_TTL_SECONDS,
+        })
+        return redirected
+      }
+    }
+  }
 
   // Auth server could not be reached. This is an infrastructure failure, not a
   // sign-out: keep the session cookie and say so plainly instead of redirecting

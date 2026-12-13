@@ -208,6 +208,23 @@ because no SMTP provider is connected, so confirmation emails cannot be delivere
 Vercel refused the first build with `VULNERABLE_NEXTJS_VERSION` (Next 15.1.0 is on its
 blocklist). The app now runs Next **15.5.29**.
 
+### Hiding the sign-in page
+
+Set `CMS_LOGIN_KEY` (on Vercel and in `web/.env.local`) to make `/login` answer a plain
+`404` to everyone. The owner reaches the form at:
+
+```
+https://forex-academy-dev940s-projects.vercel.app/login?key=<CMS_LOGIN_KEY>
+```
+
+The key is exchanged for a 12-hour `httpOnly` cookie (`fa_login_gate`) and stripped from the
+address bar on the first request, so it does not linger in browser history. `/auth/callback`,
+`/auth/signout` and `/auth/unreachable` stay reachable because they are what a valid session
+depends on; none of them exposes a sign-in form.
+
+The gate is **fail-safe**: with `CMS_LOGIN_KEY` unset the check is disabled entirely, so a
+missing variable can never lock you out of the CMS.
+
 ### Signing out
 
 `POST /auth/signout` clears the session through the server-side Supabase client (the same
