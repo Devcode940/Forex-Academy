@@ -8,14 +8,18 @@ import androidx.annotation.VisibleForTesting
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -41,7 +45,13 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+enum class AppCheckBootstrapStatus {
+    DEBUG_PROVIDER_INSTALLED,
+    RELEASE_PROVIDER_INSTALLED,
+    MISSING_RELEASE_SITE_KEY,
+    INIT_FAILED
+}
 
 @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
 internal fun shouldAcceptDebugToken(isDebugBuild: Boolean, token: String?): Boolean =
@@ -52,8 +62,14 @@ internal fun shouldAcceptDebugToken(isDebugBuild: Boolean, token: String?): Bool
 
 private val DEBUG_TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{8,64}$")
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
+/**
+ * Initializes Firebase App Check. Returns the bootstrap status so callers/tests
+ * can detect misconfiguration. Release builds MUST have a reCAPTCHA site key
+ * configured (RECAPTCHA_SITE_KEY in .env / build config); missing config is
+ * treated as an error (never silently "unprotected").
+ */
+fun configureAppCheck(context: Context, intent: Intent?): AppCheckBootstrapStatus {
+    return try {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
@@ -68,28 +84,40 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
-                prefs.edit()
+                val stored = prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
+                if (!stored) {
+                    Log.w(TAG, "Failed to persist App Check debug token.")
+                } else {
+                    Log.d(TAG, "App Check debug secret configured successfully.")
+                }
             }
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            AppCheckBootstrapStatus.DEBUG_PROVIDER_INSTALLED
         } else {
-            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                }
+            val siteKey = BuildConfig.RECAPTCHA_SITE_KEY.trim()
+            if (siteKey.isEmpty()) {
+                Log.e(
+                    TAG,
+                    "Firebase App Check NOT installed: RECAPTCHA_SITE_KEY is missing. " +
+                        "Configure RECAPTCHA_SITE_KEY for release builds; requests may be rejected by protected backends."
+                )
+                AppCheckBootstrapStatus.MISSING_RELEASE_SITE_KEY
+            } else {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                Log.i(TAG, "RecaptchaAppCheckProviderFactory installed for release build.")
+                AppCheckBootstrapStatus.RELEASE_PROVIDER_INSTALLED
             }
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        AppCheckBootstrapStatus.INIT_FAILED
     }
 }
 
@@ -125,6 +153,9 @@ class MainActivity : ComponentActivity() {
                 val activeSubscription by viewModel.activeSubscription.collectAsState()
                 val chatMessages by viewModel.chatMessages.collectAsState()
                 val aiState by viewModel.aiUiState.collectAsState()
+                val session by viewModel.session.collectAsState()
+                val authStatus by viewModel.authStatus.collectAsState()
+                val isAuthBusy by viewModel.isAuthBusy.collectAsState()
 
                 var selectedCourse by remember { mutableStateOf<Course?>(null) }
                 var selectedLesson by remember { mutableStateOf<Lesson?>(null) }
@@ -225,22 +256,70 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             composable(Screen.Profile.route) {
+                                val totalLessons = modules.sumOf { it.lessons.size }
+                                val completedLessons = modules.sumOf { module -> module.lessons.count { it.isCompleted } }
                                 ProfileScreen(
-                                    onNavigateToAdmin = { navController.navigate(Screen.AdminCms.route) },
+                                    session = session,
+                                    completedLessons = completedLessons,
+                                    totalLessons = totalLessons,
+                                    isAuthConfigured = viewModel.isAuthConfigured,
+                                    isAuthBusy = isAuthBusy,
+                                    authStatus = authStatus,
+                                    onSignIn = { email, password -> viewModel.signIn(email, password) },
+                                    onSignUp = { email, password -> viewModel.signUp(email, password) },
+                                    onSignOut = { viewModel.signOut() },
+                                    onNavigateToAdmin = {
+                                        if (session.role.canAccessAdminCms) {
+                                            navController.navigate(Screen.AdminCms.route)
+                                        }
+                                    },
                                     onNavigateToSubscription = { navController.navigate(Screen.Subscription.route) },
                                     onNavigateToTutor = { navController.navigate(Screen.Tutor.route) }
                                 )
                             }
                             composable(Screen.AdminCms.route) {
-                                AdminCmsScreen(
-                                    mediaAssets = mediaAssets,
-                                    onUploadFile = { name, type, size ->
-                                        viewModel.processUploadedMedia(name, type, size)
-                                    },
-                                    onApproveAsset = { id ->
-                                        viewModel.approveMediaAsset(id)
+                                if (session.role.canAccessAdminCms) {
+                                    AdminCmsScreen(
+                                        mediaAssets = mediaAssets,
+                                        remoteEnabled = viewModel.isBackendConfigured,
+                                        onUploadFile = { name, type, size, sourceUri ->
+                                            viewModel.processUploadedMedia(name, type, size, sourceUri)
+                                        },
+                                        onApproveAsset = { id ->
+                                            viewModel.approveMediaAsset(id)
+                                        }
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(24.dp),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "Access denied",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            text = "Administrator access required",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            modifier = Modifier.padding(top = 12.dp)
+                                        )
+                                        Text(
+                                            text = "Sign in with an authorized admin account to manage media and AI content.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(top = 8.dp)
+                                        )
+                                        Button(
+                                            onClick = { navController.popBackStack() },
+                                            modifier = Modifier.padding(top = 16.dp)
+                                        ) {
+                                            Text("Go back")
+                                        }
                                     }
-                                )
+                                }
                             }
                             composable(Screen.CourseDetail.route) {
                                 selectedCourse?.let { course ->

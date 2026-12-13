@@ -49,7 +49,8 @@ data class MediaAsset(
     val fileSize: String,
     val uploadDate: String,
     val processingStatus: String, // Uploaded, Processing, Analysis Completed, Approved, Published
-    val aiSummary: String
+    val aiSummary: String,
+    val sourceUri: String = ""
 )
 
 data class SubscriptionPlan(
@@ -67,4 +68,22 @@ data class ChatMessage(
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
     val sources: List<String> = emptyList()
+)
+
+enum class UserRole {
+    STUDENT,
+    ADMIN,
+    SUPER_ADMIN;
+
+    val canAccessAdminCms: Boolean
+        get() = this == ADMIN || this == SUPER_ADMIN
+}
+
+data class UserSession(
+    val userId: String? = null,
+    val displayName: String = "Guest",
+    val email: String? = null,
+    val role: UserRole = UserRole.STUDENT,
+    val isAuthenticated: Boolean = false,
+    val activePlanId: String? = null
 )

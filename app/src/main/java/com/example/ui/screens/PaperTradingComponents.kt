@@ -323,8 +323,22 @@ fun OrderTicketCard(
     var direction by remember { mutableStateOf(TradeDirection.BUY) }
     var stakeAmount by remember { mutableFloatStateOf(25f) } // $10 to $100 stake
     var leverage by remember { mutableIntStateOf(50) }
-    var targetPriceText by remember(pair, orderType) {
-        mutableStateOf(quote?.let { pair.formatPrice(it.mid) } ?: pair.formatPrice(pair.basePrice))
+    var targetPriceText by remember(pair, orderType, direction) {
+        val anchor = quote?.mid ?: pair.basePrice
+        val defaultTarget = when (orderType) {
+            OrderType.MARKET -> anchor
+            OrderType.LIMIT -> if (direction == TradeDirection.BUY) {
+                anchor - 15 * pair.pipSize
+            } else {
+                anchor + 15 * pair.pipSize
+            }
+            OrderType.STOP -> if (direction == TradeDirection.BUY) {
+                anchor + 15 * pair.pipSize
+            } else {
+                anchor - 15 * pair.pipSize
+            }
+        }
+        mutableStateOf(pair.formatPrice(defaultTarget))
     }
     var slPips by remember { mutableStateOf<Int?>(20) }
     var tpPips by remember { mutableStateOf<Int?>(40) }
@@ -376,15 +390,7 @@ fun OrderTicketCard(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                orderType = ot
-                                val defaultTarget = if (ot == OrderType.LIMIT) {
-                                    if (direction == TradeDirection.BUY) ask - 15 * pair.pipSize else bid + 15 * pair.pipSize
-                                } else {
-                                    if (direction == TradeDirection.BUY) ask + 15 * pair.pipSize else bid - 15 * pair.pipSize
-                                }
-                                targetPriceText = pair.formatPrice(defaultTarget)
-                            }
+                            .clickable { orderType = ot }
                             .testTag("order_type_${ot.name}"),
                         color = if (selected) PrimaryGold else CardNavy
                     ) {
